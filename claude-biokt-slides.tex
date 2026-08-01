@@ -507,17 +507,16 @@
   \begin{columns}[T]
     \begin{column}{0.52\textwidth}
 \begin{lstlisting}
-# ~/.claude/skills/my-skill.md
+# ~/.claude/skills/my-skill/SKILL.md
 
-# Skill Name
-
-One or two sentences describing what
-this skill does and when to trigger it.
-
-## Arguments
-
-$ARGUMENTS can include:
-- molecule name, charge, basis set
+---
+name: my-skill
+description: What it does and when
+  to use it. Claude matches on this.
+argument-hint: "[molecule] [charge]"
+allowed-tools: Read, Bash
+effort: high
+---
 
 ## Instructions
 
@@ -527,28 +526,26 @@ relevant input files.
 
 ### Step 2: Execute
 Run the protocol, validating each step.
-
-### Step 3: Output
-Report results in this format:
-...
+Use $ARGUMENTS for what the user typed.
 \end{lstlisting}
     \end{column}
     \begin{column}{0.44\textwidth}
       \textbf{\color{biokteal}Key elements}
-      \begin{itemize}[label=\textbullet]\setlength\itemsep{4pt}
-        \item \textbf{No YAML frontmatter} --- plain Markdown
-        \item \textbf{Description} --- 1--2 sentences at the top; Claude reads this to decide when to invoke it
-        \item \textbf{\texttt{\$ARGUMENTS}} --- whatever the user types after \texttt{/skill-name}
-        \item \textbf{Step sections} --- each \texttt{\#\#\# Step N} is a concrete action with clear output
+      \begin{itemize}[label=\textbullet]\setlength\itemsep{3pt}
+        \item \textbf{A directory, not a file} --- \texttt{my-skill/SKILL.md}, so scripts and references can sit beside it
+        \item \textbf{YAML frontmatter} --- how the skill is configured
+        \item \textbf{\texttt{description}} --- the one field that matters; Claude matches on it to decide when to invoke
+        \item \textbf{\texttt{allowed-tools}} --- pre-approved tools, so the skill does not stop to ask
+        \item \textbf{\texttt{effort}}, \texttt{model} --- raise effort for protocols where a mistake is expensive
+        \item \textbf{\texttt{\$\{CLAUDE\_SKILL\_DIR\}}} --- path to the skill's own folder; use it for bundled scripts
       \end{itemize}
-      \vspace{0.5em}
-      \begin{block}{}
-        \small Start simple; add steps iteratively as you test. One working step beats five broken ones.
-      \end{block}
     \end{column}
   \end{columns}
-  \note{Skills are plain Markdown -- no special format required beyond the structure shown. Claude reads the file top to bottom and follows the instructions.\par
-  The description at the top is the most important part: it is what tells Claude (and you) when the skill should be triggered. Keep it specific.\par
+  \note{Skills used to be plain Markdown files. They are now directories: \texttt{my-skill/SKILL.md}, which lets a skill bundle its own scripts and reference files alongside the instructions.\par
+  The YAML frontmatter is where the configuration lives, and omitting it is a real bug rather than a stylistic choice. Two of our own skills, \texttt{/diy} and \texttt{/jobs}, had no frontmatter at all: Claude fell back to using the first heading as the description, so it had almost nothing to match on when deciding whether the skill was relevant. Three others had \texttt{user\_invocable} with an underscore instead of \texttt{user-invocable}; the key was silently ignored. Unknown keys do not warn -- check the spelling.\par
+  The description is the most important field: it is what tells Claude when the skill should be triggered. Put the key use case first.\par
+  \texttt{allowed-tools} pre-approves tools for the turn that invokes the skill, so a skill that runs a bundled script does not stop to ask permission. \texttt{effort} and \texttt{model} let a skill raise the model's effort for protocols where an error is expensive -- worth setting on the simulation-prep skills.\par
+  \texttt{\$\{CLAUDE\_SKILL\_DIR\}} resolves to wherever the skill is installed. Use it instead of a hardcoded path so a bundled script is found no matter where the skill lives.\par
   \texttt{\$ARGUMENTS} is replaced at runtime with whatever the user types after the skill name. For \texttt{/dft-homo-lumo guanidinium +1}, \texttt{\$ARGUMENTS} becomes ``guanidinium +1''. Skills that take no input can omit the Arguments section.\par
   The step structure is a guideline, not a requirement. For simple workflows you might have a single Instructions section. For complex protocols, numbered steps help Claude track progress and help you debug when something goes wrong.\par
   Practical advice: start with the simplest version that does something useful, test it on a real task, and add detail only where the output is insufficient.}
@@ -676,7 +673,7 @@ Do not modify any files.
         \item \texttt{MEMORY.md} index loaded in every session
         \item Claude saves memories proactively and on request
         \item Prevents repeating the same corrections
-        \item Cross-session and cross-machine continuity
+        \item Cross-session, but \alert{machine-local}\\{\small memory is not synced by \texttt{/gh-propagate}}
       \end{itemize}
       \vspace{0.5em}
       \begin{block}{}
@@ -729,7 +726,7 @@ Do not modify any files.
   \texttt{/compact <hint>} is the workhorse: it summarises the conversation so far and continues in the same session. The hint is critical -- without it, important details often disappear on long or branching work. Good hint: ``we are setting up NPT equilibration for system X; keep the mdp choices and the topology decisions.''\par
   \texttt{/clear} is for a genuine fresh start -- unrelated task, different project. No summary is kept.\par
   \texttt{/rewind} (\texttt{Esc Esc}) is a selective undo: you can keep file edits and drop a circular discussion, or keep the dialogue and retry a bad edit. Four restore options are available.\par
-  In the BioKT setup, the PreCompact hook runs \texttt{/checkpoint save} automatically before compaction, so session state is always checkpointed.}
+  In the BioKT setup two hooks support this. Before any compaction, a \texttt{PreCompact} hook copies the raw transcript to \texttt{\~{}/.claude/precompact/}, so even if the summary drops something it is recoverable. At the start of every session, a \texttt{SessionStart} hook injects \texttt{CHECKPOINT.md} if the project has one. Neither writes the checkpoint for you: run \texttt{/checkpoint save} yourself before \texttt{/clear}, at a point where you know what mattered.}
 \end{frame}
 
 % ---- Slide 8: Settings & Hooks ----
@@ -741,8 +738,10 @@ Do not modify any files.
         \item \textbf{model} --- which Claude model to use\\
               {\small (\texttt{sonnet}, \texttt{opus}, \texttt{haiku})}
         \item \textbf{permissions.allow} --- commands that run without a confirmation prompt\\
-        \item \textbf{hooks} --- shell prompts triggered on events\\
-              {\small (e.g.\ \texttt{PreCompact}, \texttt{PostToolCall})}
+        \item \textbf{hooks} --- actions triggered on events\\
+              {\small (e.g.\ \texttt{SessionStart}, \texttt{PreCompact}, \texttt{PostToolUse})}
+        \item \textbf{effortLevel} --- how hard the model works\\
+              {\small we set \texttt{high}: correctness over speed}
         \item \textbf{statusLine} --- dynamic terminal status display
         \item \textbf{MCP servers} --- connect Claude to external tools\\
               {\small databases, APIs, local services; worth exploring once comfortable with the basics}
@@ -755,20 +754,24 @@ Do not modify any files.
       \begin{lstlisting}
 "hooks": {
   "PreCompact": [{
-    "type": "prompt",
-    "prompt": "Run /checkpoint save
-    to checkpoint the session
-    before compaction."
+    "matcher": "",
+    "hooks": [{
+      "type": "command",
+      "command": "sh ~/.claude
+        /hooks/snapshot.sh",
+      "timeout": 20
+    }]
   }]
 }
       \end{lstlisting}
       \vspace{0.3em}
-      {\small Before context is compressed, Claude automatically saves the session state.}
+      {\small A hook must \emph{do} something. Only \texttt{type: command} (and \texttt{agent}) can run tools or write files.}
     \end{column}
   \end{columns}
   \note{The permissions allowlist is a significant quality-of-life improvement. Without it, every read-only operation -- \texttt{git status}, \texttt{ls}, \texttt{python --version} -- requires manual approval. Adding common safe commands to the allowlist means Claude can execute them without interrupting your flow.\par
   The model setting balances capability and cost. Sonnet is the default: faster and cheaper, suitable for most tasks. Opus is more capable for complex reasoning.\par
-  The PreCompact hook shown here is one we use in the lab: when the context window fills, Claude automatically runs \texttt{/checkpoint save} to checkpoint the session state before compaction.\par
+  A cautionary tale about hooks, from our own configuration. We used to run a \texttt{PreCompact} hook of \texttt{type: "prompt"} whose text said ``you MUST run /checkpoint save before compacting''. It never worked, and we did not notice for months. A \texttt{prompt} hook is a single-turn model evaluation with no tool access: it cannot invoke a skill, write a file, or take any action. It returns a yes/no decision and nothing else. The lesson generalises -- a hook that is supposed to \emph{do} something must be \texttt{type: command} (a shell script) or \texttt{type: agent} (a subagent with tools). Writing an instruction and assuming it ran is exactly the failure mode this talk keeps warning about.\par
+  What we run now is two command hooks. \texttt{PreCompact} copies the raw transcript to \texttt{\~{}/.claude/precompact/} before it is discarded, and injects a note about what the summary should preserve -- simulation parameters, paths, job IDs. It never calls a model, so it cannot stall a compaction. \texttt{SessionStart} reads \texttt{CHECKPOINT.md} and injects it at the start of every session, which is deterministic in a way that asking Claude to remember to read it never was.\par
   \texttt{settings.local.json} provides machine-specific overrides -- useful when different machines need different permissions or paths.\par
   MCP (Model Context Protocol) is worth mentioning briefly. It allows Claude to connect to external tools and data sources -- a local database, a file server, a domain-specific API. We have not yet explored MCP in the lab, but it is a natural next step for more advanced integrations.}
 \end{frame}
@@ -821,7 +824,7 @@ Do not modify any files.
     \node[wbox] (cc) {Claude Code};
 
     \node[tbox, above left=0.75cm and 1.4cm of cc]  (cm)  {CLAUDE.md\\{\tiny global instructions}};
-    \node[tbox, above=0.9cm of cc]                   (sk)  {20 Skills\\{\tiny BIOKT library}};
+    \node[tbox, above=0.9cm of cc]                   (sk)  {21 Skills\\{\tiny BIOKT library}};
     \node[tbox, above right=0.75cm and 1.4cm of cc] (mem) {Project Memory\\{\tiny 16 projects}};
     \node[tbox, below=0.75cm of cc]                  (cfg) {settings.json\\{\tiny model, perms, hooks}};
 
@@ -840,7 +843,7 @@ Do not modify any files.
       (mac.north) to node[above, font=\tiny\bfseries, color=bioktorange]{\texttt{/gh-propagate}} (ws.north);
   \end{tikzpicture}
   \end{center}
-  \note{This diagram shows the full configuration. Claude Code runs on five interactive machines and is connected to four configuration layers: CLAUDE.md (global instructions), 20 skills (the BIOKT library), project memory (16 active research projects), and settings.json.\par
+  \note{This diagram shows the full configuration. Claude Code runs on five interactive machines and is connected to four configuration layers: CLAUDE.md (global instructions), 21 skills (19 shared in the BIOKT library, 2 local), project memory (16 active research projects), and settings.json.\par
   The two HPC clusters -- agamede and hyperion -- do not have Claude installed because they use strict job scheduler policies. They receive SLURM scripts prepared by Claude on the interactive machines.\par
   \texttt{/gh-propagate} keeps everything in sync: update CLAUDE.md or add a skill on the Mac, and the change is pushed to a git repository and pulled on all other machines with a single command.}
 \end{frame}
@@ -905,14 +908,14 @@ Do not modify any files.
   \end{center}
   \vspace{0.5em}
   \begin{itemize}
-    \item \textbf{\texttt{/gh-propagate}} syncs \texttt{{\raise.17ex\hbox{$\scriptstyle\sim$}}/.claude} and \texttt{{\raise.17ex\hbox{$\scriptstyle\sim$}}/Software/Claude/Skills-BIOKT} to all \checkmark\ machines via git
+    \item \textbf{\texttt{/gh-propagate}} syncs \texttt{{\raise.17ex\hbox{$\scriptstyle\sim$}}/.claude} and \texttt{{\raise.17ex\hbox{$\scriptstyle\sim$}}/Software/Claude/Skills-BIOKT} to all \checkmark\ machines via git, then repairs the skill symlinks on each
     \item HPC clusters receive SLURM scripts prepared on interactive machines
   \end{itemize}
   \note{The table distinguishes two categories: interactive machines where Claude is installed, and HPC clusters where it is not.\par
   The local Mac is used for planning, analysis, and writing. It is the machine from which \texttt{/overview} runs -- it SSHes into all others to collect status.\par
   Rubisco and villin are remote workstations for lighter simulation work and development. Insulin and calmodulin are GPU servers running GROMACS with CUDA acceleration -- where most production simulations run.\par
   Agamede (EHU) and hyperion (DIPC) are external HPC systems accessed via SSH. Claude prepares SLURM scripts and input files on an interactive machine; you copy them and submit manually.\par
-  \texttt{/gh-propagate} keeps the configuration synchronised across all five interactive machines.}
+  \texttt{/gh-propagate} keeps the configuration synchronised across all five interactive machines. One subtlety is worth knowing, because it bit us. The shared skills are not copied into \texttt{\~{}/.claude/skills}; they are symlinks pointing into the Skills-BIOKT checkout. Git syncs the contents of that checkout but never the symlinks, so a skill renamed in the repository arrived on every machine with no link pointing at it -- and simply did not exist there, silently. \texttt{/gh-propagate} now reconciles the links after every pull, deriving the expected set from the repository itself so that adding or renaming a skill needs no change anywhere else.}
 \end{frame}
 
 % ---- Slide 12: Project Layout ----
@@ -987,7 +990,7 @@ Do not modify any files.
   \end{tabular}
   }
   \end{center}
-  \note{This table shows a selection of the most-used BioKT skills; the full library has 20.\par
+  \note{This table shows a selection of the most-used BioKT skills; the full library has 21 -- 19 shared through the BIOKT repository, plus \texttt{/overview} and \texttt{/gh-propagate}, which are specific to this machine.\par
   Simulation prep -- \texttt{/gmx-prep} and \texttt{/gmx-install} -- form the foundation. These cover everything from building GROMACS from source to running a complete equilibration and production protocol.\par
   Enhanced sampling -- the three PLUMED skills -- cover our main methods for free energy calculations. Each suits different situations (discussed in detail on the next slides).\par
   Infrastructure skills solve real operational pain points: tracking jobs, verifying files before submission, and parallelising independent tasks.\par
